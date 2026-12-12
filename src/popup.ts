@@ -4,12 +4,20 @@ let tabId: number, state: State = { pitch: 0, speed: 1, title: '' }, ready = fal
 let seconds = 10;
 const controls = element<HTMLFieldSetElement>('controls');
 const message = element('message');
+const pitchRange = element<HTMLInputElement>('pitch-range');
+const trackTitle = element('track-title');
 function notice(text: string, error = false) { message.textContent = text; message.classList.toggle('error', error); }
+function displayPitch(pitch: number) {
+  const signedPitch = pitch > 0 ? `+${pitch}` : String(pitch);
+  element('pitch-value').textContent = signedPitch;
+  pitchRange.setAttribute('aria-valuetext', `${signedPitch}半音`);
+}
 function render() {
-  element('pitch-value').textContent = state.pitch > 0 ? `+${state.pitch}` : String(state.pitch);
+  pitchRange.value = String(state.pitch);
+  displayPitch(state.pitch);
   element('speed-value').textContent = state.speed.toFixed(2);
-  element('pitch-meter').style.setProperty('--pitch', `${(state.pitch + 12) / 24 * 100}%`);
-  element('track-title').textContent = state.title || 'YouTubeの動画を開いてください';
+  trackTitle.textContent = state.title || (ready ? 'YouTubeの動画' : '動画未接続');
+  trackTitle.title = state.title;
   controls.disabled = !ready || busy;
   for (const [id, disabled] of [['pitch-down', state.pitch <= -12], ['pitch-up', state.pitch >= 12], ['speed-down', state.speed <= 0.25], ['speed-up', state.speed >= 2]] as const) element<HTMLButtonElement>(id).disabled = disabled;
   document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach(button => button.setAttribute('aria-pressed', String(Number(button.dataset.speed) === state.speed)));
@@ -19,19 +27,31 @@ function render() {
 }
 async function run(action: Action, value?: number) {
   if (busy) return;
-  busy = true; render(); notice('反映しています…');
+  const trigger = document.activeElement;
+  busy = true;
+  controls.disabled = true;
+  notice(action === 'status' ? 'YouTubeの動画を確認しています…' : '反映しています…');
   try {
     const reply: Reply = await chrome.runtime.sendMessage({ target: 'background', action, value, tabId });
     if (!reply?.ok || !reply.state) throw new Error(reply?.error || '接続できませんでした。拡張を開き直してください。');
     state = reply.state; ready = true;
     notice(action === 'rewind' ? `${seconds}秒巻き戻しました。` : '');
   } catch (error) { notice(error instanceof Error ? error.message : String(error), true); }
-  finally { busy = false; render(); }
+  finally {
+    busy = false;
+    render();
+    if (trigger instanceof HTMLElement && controls.contains(trigger) &&
+        trigger.matches(':enabled') && document.activeElement === document.body) {
+      trigger.focus({ preventScroll: true });
+    }
+  }
 }
 async function setSeconds(value: number) {
   seconds = clamp(Math.round(Number.isFinite(value) ? value : 10), 1, 60); render();
   try { await chrome.storage.local.set({ rewindSeconds: seconds }); } catch { notice('巻き戻し秒数を保存できませんでした。', true); }
 }
+pitchRange.oninput = () => displayPitch(pitchRange.valueAsNumber);
+pitchRange.onchange = () => void run('pitch', pitchRange.valueAsNumber);
 element('pitch-down').onclick = () => void run('pitch', state.pitch - 1);
 element('pitch-up').onclick = () => void run('pitch', state.pitch + 1);
 element('pitch-zero').onclick = () => void run('pitch', 0);
